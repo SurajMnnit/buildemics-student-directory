@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
-import { setResearcher } from "./actions";
+import { deleteUser, setResearcher } from "./actions";
 
 export const metadata = { title: "Admin", robots: { index: false } };
 export const dynamic = "force-dynamic";
@@ -48,6 +48,18 @@ export default async function AdminPage() {
             </label>
             <input name="program" defaultValue={p.researchProgram} placeholder="Programme, e.g. Summer Research 2026" className="input sm:!w-64" />
             <button className="btn-ghost">Save</button>
+            {p.userId !== me.id && (
+              <button
+                formAction={async () => {
+                  "use server";
+                  await deleteUser(p.userId);
+                }}
+                className="text-xs font-semibold text-red-600 hover:text-red-700"
+                aria-label={`Delete ${p.user.email}`}
+              >
+                Delete
+              </button>
+            )}
           </form>
         ))}
       </div>

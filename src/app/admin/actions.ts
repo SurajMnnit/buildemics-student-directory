@@ -19,3 +19,18 @@ export async function setResearcher(profileId: string, isResearcher: boolean, pr
   revalidatePath("/admin");
   revalidatePath("/llms.txt");
 }
+
+/** Moderation: remove an account and its profile (e.g. spam or a takedown request). */
+export async function deleteUser(userId: string) {
+  const me = await getCurrentUser();
+  if (!me?.isAdmin) throw new Error("Forbidden");
+  if (me.id === userId) throw new Error("Use the profile page to delete your own account");
+  const p = await prisma.profile.findUnique({ where: { userId } });
+  await prisma.user.delete({ where: { id: userId } });
+  revalidateTag("directory");
+  revalidatePath("/");
+  if (p) revalidatePath(`/students/${p.slug}`);
+  revalidatePath("/admin");
+  revalidatePath("/llms.txt");
+  revalidatePath("/sitemap.xml");
+}
