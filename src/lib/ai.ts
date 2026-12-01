@@ -266,6 +266,7 @@ export async function extractProfile({ pdf, notes }: ExtractInput) {
     system: SYSTEM,
     parts,
     maxTokens: 8192,
+    thinking: ThinkingLevel.LOW,
   });
   return ProfileDraft.parse(cleanExtraction(out));
 }
