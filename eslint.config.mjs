@@ -11,6 +11,8 @@ const compat = new FlatCompat({
 
 const eslintConfig = [
   ...compat.extends("next/core-web-vitals", "next/typescript"),
+  // Links to route handlers (/api/*, /llms.txt, .md) are plain <a> on purpose.
+  { rules: { "@next/next/no-html-link-for-pages": "off" } },
   {
     ignores: [
       "node_modules/**",
