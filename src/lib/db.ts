@@ -24,6 +24,13 @@ const pooledUrl = Object.entries(process.env)
   .map(([, v]) => v as string)[0];
 if (url && !process.env.DIRECT_URL) process.env.DIRECT_URL = url;
 
+/** Neon wins when connected (any prefix); its "-pooler" endpoint is built for serverless. */
+const neonUrls = Object.keys(process.env)
+  .sort()
+  .map((k) => process.env[k])
+  .filter((v): v is string => isPg(v) && /neon\.tech/.test(v!));
+const neonUrl = neonUrls.find((v) => /-pooler\./.test(v)) ?? neonUrls[0];
+
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
 /**
@@ -46,7 +53,13 @@ function withPoolLimits(u: string) {
 export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient(
-    pooledUrl ? { datasourceUrl: pooledUrl } : url ? { datasourceUrl: withPoolLimits(url) } : undefined,
+    neonUrl
+      ? { datasourceUrl: withPoolLimits(neonUrl) }
+      : pooledUrl
+        ? { datasourceUrl: pooledUrl }
+        : url
+          ? { datasourceUrl: withPoolLimits(url) }
+          : undefined,
   );
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;

@@ -17,6 +17,15 @@ const pick = (...keys) =>
 env.DATABASE_URL = pick("DATABASE_URL", "POSTGRES_PRISMA_URL", "POSTGRES_URL") ?? env.DATABASE_URL;
 env.DIRECT_URL = pick("DIRECT_URL", "DATABASE_URL_UNPOOLED", "POSTGRES_URL_NON_POOLING", "DATABASE_URL", "POSTGRES_URL") ?? env.DATABASE_URL;
 
+// Neon wins when connected (any prefix): pooled endpoint for the app, direct one for migrations.
+const neon = Object.keys(env).sort().map((k) => env[k]).filter((v) => isPg(v) && /neon\.tech/.test(v));
+if (neon.length) {
+  const pooled = neon.find((v) => /-pooler\./.test(v));
+  const direct = neon.find((v) => !/-pooler\./.test(v));
+  env.DATABASE_URL = pooled ?? direct;
+  env.DIRECT_URL = direct ?? pooled;
+}
+
 if (!env.DATABASE_URL) {
   console.error("No Postgres URL found. Set DATABASE_URL (or connect Prisma Postgres / Neon in Vercel).");
   process.exit(1);
