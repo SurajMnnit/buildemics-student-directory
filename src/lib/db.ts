@@ -23,8 +23,10 @@ const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 function withPoolLimits(u: string) {
   try {
     const parsed = new URL(u);
-    if (!parsed.searchParams.has("connection_limit")) parsed.searchParams.set("connection_limit", "2");
-    if (!parsed.searchParams.has("pool_timeout")) parsed.searchParams.set("pool_timeout", "20");
+    if (!parsed.searchParams.has("connection_limit")) parsed.searchParams.set("connection_limit", "5");
+    // Hosted Postgres often sits behind a transaction-mode pooler (PgBouncer-style), where
+    // Prisma's cached prepared statements collide between requests. Turn that cache off.
+    if (!parsed.searchParams.has("pgbouncer")) parsed.searchParams.set("pgbouncer", "true");
     return parsed.toString();
   } catch {
     return u;
