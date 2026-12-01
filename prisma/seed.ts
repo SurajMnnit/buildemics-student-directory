@@ -230,6 +230,7 @@ const students: Seed[] = [
 ];
 
 async function main() {
+  if (process.env.SKIP_SEED === "1") return console.log("SKIP_SEED=1, not seeding");
   const hash = await bcrypt.hash("seed-account-no-login-" + Math.random(), 10);
 
   for (const [i, s] of students.entries()) {

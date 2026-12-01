@@ -58,7 +58,7 @@ npm run dev
 1. Import the repo in Vercel and add a Postgres database: **Prisma Postgres** (Optional Integrations / Storage) or **Neon** both work. The app picks up `DATABASE_URL`, `POSTGRES_PRISMA_URL` or `POSTGRES_URL`, whichever the integration sets; `DIRECT_URL` is optional.
 2. Set `AUTH_SECRET`, `GEMINI_API_KEY` (free from aistudio.google.com) and `NEXT_PUBLIC_SITE_URL`.
 3. Deploy. The build runs `prisma migrate deploy`.
-4. Seed once: `DATABASE_URL=... npm run db:seed`.
+4. The build also seeds the 10 sample students and the demo account (idempotent upserts). Set `SKIP_SEED=1` to turn that off.
 
 ## Project layout
 
