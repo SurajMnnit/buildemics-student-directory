@@ -21,3 +21,9 @@ body { background: var(--color-chalk); color: var(--color-ink); }
 @utility card { @apply rounded-2xl bg-white ring-1 ring-black/5 shadow-[0_1px_2px_rgba(16,24,40,.04)]; }
 @utility chip { @apply inline-flex items-center rounded-full bg-lavender px-2.5 py-1 text-xs font-medium text-deep; }
 @utility gradient-brand { background-image: linear-gradient(135deg, var(--color-lilac), var(--color-spark) 55%, var(--color-deep)); }
+
+/* Tailwind v4 resets buttons to the default cursor; make every clickable thing show a pointer. */
+@layer base {
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]), [role="switch"]:not(:disabled), select, summary, label[for], input[type="file"], input[type="checkbox"] { cursor: pointer; }
+  button:disabled, [role="switch"]:disabled { cursor: not-allowed; }
+}
