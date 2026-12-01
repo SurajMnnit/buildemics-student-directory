@@ -4,10 +4,46 @@ import { z } from "zod";
 import { getDocumentProxy, extractLinks, extractText } from "unpdf";
 import { ProfileDraft } from "./profile";
 
-/** Free-tier friendly Gemini models, tried in order. Override with GEMINI_MODEL. */
-const MODELS = [process.env.GEMINI_MODEL, "gemini-3.8-flash", "gemini-flash-latest"].filter(
-  (m, i, a): m is string => Boolean(m) && a.indexOf(m) === i,
+/** Preferred Gemini models, tried in order. Override with GEMINI_MODEL. */
+const PREFERRED = [process.env.GEMINI_MODEL, "gemini-3.8-flash"].filter(
+  (m): m is string => Boolean(m),
 );
+
+/**
+ * Model names change often, so we also ask the API which "flash" models this key can use
+ * and fall back to them when the preferred one is busy (503) or over quota (429).
+ */
+let modelCache: { at: number; models: string[] } | null = null;
+async function candidateModels(): Promise<string[]> {
+  if (modelCache && Date.now() - modelCache.at < 3600_000)
+    return modelCache.models;
+  const found: string[] = [];
+  try {
+    const pager = await gemini().models.list({ config: { pageSize: 100 } });
+    for await (const m of pager) {
+      const name = (m.name ?? "").replace(/^models\//, "");
+      if (
+        /flash/i.test(name) &&
+        !/image|tts|audio|live|embedding|thinking/i.test(name) &&
+        (m.supportedActions ?? ["generateContent"]).includes("generateContent")
+      )
+        found.push(name);
+    }
+  } catch {
+    /* listing is best effort */
+  }
+  // Newest first, stable releases before previews, full flash before lite.
+  const score = (n: string) => {
+    const v = parseFloat(n.match(/(\d+(?:\.\d+)?)/)?.[1] ?? "0");
+    return (
+      v * 10 - (/preview|exp/i.test(n) ? 3 : 0) - (/lite/i.test(n) ? 1 : 0)
+    );
+  };
+  found.sort((x, y) => score(y) - score(x));
+  const models = [...new Set([...PREFERRED, ...found])].slice(0, 5);
+  modelCache = { at: Date.now(), models };
+  return models;
+}
 
 let client: GoogleGenAI | null = null;
 function gemini() {
@@ -30,36 +66,65 @@ export function aiEnabled() {
  * Calls Gemini with a JSON schema (structured output) and validates the reply with Zod.
  * Falls through to the next model if one is unavailable or rate-limited.
  */
-async function generateJson<T extends z.ZodType>(opts: { schema: T; system: string; parts: Part[]; maxTokens: number }) {
+async function generateJson<T extends z.ZodType>(opts: {
+  schema: T;
+  system: string;
+  parts: Part[];
+  maxTokens: number;
+}) {
   const errors: string[] = [];
-  for (const model of MODELS) {
-    try {
-      const res = await gemini().models.generateContent({
-        model,
-        contents: [{ role: "user", parts: opts.parts }],
-        config: {
-          systemInstruction: opts.system,
-          responseMimeType: "application/json",
-          responseJsonSchema: (({ $schema: _s, ...rest }) => rest)(z.toJSONSchema(opts.schema) as Record<string, unknown>),
-          maxOutputTokens: opts.maxTokens,
-          temperature: 0.2,
-        },
-      });
-      const text = res.text;
-      if (!text) throw new Error("The AI returned an empty response. Please try again.");
-      const parsed = opts.schema.safeParse(JSON.parse(text));
-      if (!parsed.success) throw new Error("The AI returned an unexpected format. Please try again.");
-      return parsed.data as z.infer<T>;
-    } catch (err) {
-      // Try another model only for "model missing / overloaded / quota" errors.
-      if (err instanceof ApiError && [404, 429, 500, 503].includes(err.status)) {
-        errors.push(`${model}: ${err.status} ${err.message.slice(0, 300)}`);
-        continue;
+  const models = await candidateModels();
+  for (const [i, model] of models.entries()) {
+    // One quick retry on the first model when it reports temporary overload.
+    for (let attempt = 0; attempt < (i === 0 ? 2 : 1); attempt++) {
+      try {
+        const res = await gemini().models.generateContent({
+          model,
+          contents: [{ role: "user", parts: opts.parts }],
+          config: {
+            systemInstruction: opts.system,
+            responseMimeType: "application/json",
+            responseJsonSchema: (({ $schema: _s, ...rest }) => rest)(
+              z.toJSONSchema(opts.schema) as Record<string, unknown>,
+            ),
+            maxOutputTokens: opts.maxTokens,
+            temperature: 0.2,
+          },
+        });
+        const text = res.text;
+        if (!text)
+          throw new Error(
+            "The AI returned an empty response. Please try again.",
+          );
+        const parsed = opts.schema.safeParse(JSON.parse(text));
+        if (!parsed.success)
+          throw new Error(
+            "The AI returned an unexpected format. Please try again.",
+          );
+        return parsed.data as z.infer<T>;
+      } catch (err) {
+        // Try another model only for "model missing / overloaded / quota" errors.
+        if (
+          err instanceof ApiError &&
+          [404, 429, 500, 503].includes(err.status)
+        ) {
+          errors.push(`${model}: ${err.status} ${err.message.slice(0, 200)}`);
+          if (err.status === 503 && attempt === 0 && i === 0)
+            await new Promise((r) => setTimeout(r, 1500));
+          else break;
+          continue;
+        }
+        throw err;
       }
-      throw err;
     }
   }
-  throw new Error(errors.join(" | "));
+  throw new AiBusyError(errors.join(" | "));
+}
+
+export class AiBusyError extends Error {
+  constructor(public detail: string) {
+    super("The AI is busy right now. Please try again in a minute, or fill in your profile by hand.");
+  }
 }
 
 /**
@@ -68,7 +133,9 @@ async function generateJson<T extends z.ZodType>(opts: { schema: T; system: stri
  * result through ProfileDraft to clamp lengths and counts.
  */
 const ExtractionSchema = z.object({
-  name: z.string().describe("Full name exactly as written. Empty string if not found."),
+  name: z
+    .string()
+    .describe("Full name exactly as written. Empty string if not found."),
   headline: z
     .string()
     .describe(
@@ -76,8 +143,12 @@ const ExtractionSchema = z.object({
     ),
   bio: z
     .string()
-    .describe("2-3 sentence third-person summary grounded only in the documents. No hype words."),
-  school: z.string().describe("Current school, college or university. Most recent one only."),
+    .describe(
+      "2-3 sentence third-person summary grounded only in the documents. No hype words.",
+    ),
+  school: z
+    .string()
+    .describe("Current school, college or university. Most recent one only."),
   grade: z
     .string()
     .describe(
@@ -99,10 +170,16 @@ const ExtractionSchema = z.object({
     .array(
       z.object({
         title: z.string(),
-        summary: z.string().describe("1-2 sentences: question, method, outcome."),
-        mentor: z.string().describe("Mentor/supervisor name if stated, else empty."),
+        summary: z
+          .string()
+          .describe("1-2 sentences: question, method, outcome."),
+        mentor: z
+          .string()
+          .describe("Mentor/supervisor name if stated, else empty."),
         year: z.string().describe("Year or date range if stated, else empty."),
-        link: z.string().describe("URL for paper/poster/repo if known, else empty."),
+        link: z
+          .string()
+          .describe("URL for paper/poster/repo if known, else empty."),
       }),
     )
     .describe(
@@ -112,12 +189,20 @@ const ExtractionSchema = z.object({
     .array(
       z.object({
         title: z.string(),
-        summary: z.string().describe("1-2 sentences on what it does and the student's contribution."),
+        summary: z
+          .string()
+          .describe(
+            "1-2 sentences on what it does and the student's contribution.",
+          ),
         tech: z.array(z.string()).describe("Up to 6 tools/technologies used."),
-        link: z.string().describe("Project or source-code URL if known, else empty."),
+        link: z
+          .string()
+          .describe("Project or source-code URL if known, else empty."),
       }),
     )
-    .describe("Projects, apps, competitions builds, and notable work/internship deliverables."),
+    .describe(
+      "Projects, apps, competitions builds, and notable work/internship deliverables.",
+    ),
   links: z
     .array(z.object({ label: z.string(), url: z.string() }))
     .describe(
@@ -148,12 +233,20 @@ export async function extractProfile({ pdf, notes }: ExtractInput) {
   if (pdf && pdf.byteLength > 0) {
     // Copy: unpdf may detach the buffer it is given.
     const meta = await readPdfHints(new Uint8Array(pdf));
-    if (meta.links.length) hints.push(`Hyperlinks found in the PDF:\n${meta.links.join("\n")}`);
-    parts.push({ inlineData: { mimeType: "application/pdf", data: Buffer.from(pdf).toString("base64") } });
+    if (meta.links.length)
+      hints.push(`Hyperlinks found in the PDF:\n${meta.links.join("\n")}`);
+    parts.push({
+      inlineData: {
+        mimeType: "application/pdf",
+        data: Buffer.from(pdf).toString("base64"),
+      },
+    });
   }
 
   if (notes?.trim()) {
-    hints.push(`Projects and notes the student added themselves:\n<student_notes>\n${notes.trim().slice(0, 8000)}\n</student_notes>`);
+    hints.push(
+      `Projects and notes the student added themselves:\n<student_notes>\n${notes.trim().slice(0, 8000)}\n</student_notes>`,
+    );
   }
 
   parts.push({
@@ -163,7 +256,12 @@ export async function extractProfile({ pdf, notes }: ExtractInput) {
     ].join("\n\n"),
   });
 
-  const out = await generateJson({ schema: ExtractionSchema, system: SYSTEM, parts, maxTokens: 8192 });
+  const out = await generateJson({
+    schema: ExtractionSchema,
+    system: SYSTEM,
+    parts,
+    maxTokens: 8192,
+  });
   return ProfileDraft.parse(cleanExtraction(out));
 }
 
@@ -173,25 +271,39 @@ function cleanExtraction(x: z.infer<typeof ExtractionSchema>) {
     const seen = new Set<string>();
     return xs
       .map((s) => s.trim())
-      .filter((s) => s && !seen.has(s.toLowerCase()) && seen.add(s.toLowerCase()));
+      .filter(
+        (s) => s && !seen.has(s.toLowerCase()) && seen.add(s.toLowerCase()),
+      );
   };
   return {
     ...x,
     skills: dedupe(x.skills).slice(0, 20),
     subjects: dedupe(x.subjects).slice(0, 6),
     research: x.research.map((r) => ({ ...r, link: http(r.link) })),
-    projects: x.projects.map((p) => ({ ...p, tech: dedupe(p.tech).slice(0, 8), link: http(p.link) })),
-    links: x.links.filter((l) => http(l.url)).map((l) => ({ label: l.label, url: http(l.url) })),
+    projects: x.projects.map((p) => ({
+      ...p,
+      tech: dedupe(p.tech).slice(0, 8),
+      link: http(p.link),
+    })),
+    links: x.links
+      .filter((l) => http(l.url))
+      .map((l) => ({ label: l.label, url: http(l.url) })),
   };
 }
 
 async function readPdfHints(bytes: Uint8Array) {
   try {
     const doc = await getDocumentProxy(bytes);
-    const [{ links }, { text }] = await Promise.all([extractLinks(doc), extractText(doc, { mergePages: true })]);
+    const [{ links }, { text }] = await Promise.all([
+      extractLinks(doc),
+      extractText(doc, { mergePages: true }),
+    ]);
     const flat = (links as unknown as string[] | string[][]).flat();
     return {
-      links: [...new Set(flat.filter((l) => /^https?:\/\//i.test(l)))].slice(0, 40),
+      links: [...new Set(flat.filter((l) => /^https?:\/\//i.test(l)))].slice(
+        0,
+        40,
+      ),
       textLength: String(text).length,
     };
   } catch {
@@ -207,7 +319,9 @@ export async function expandQuery(query: string): Promise<string[]> {
   const Terms = z.object({
     terms: z
       .array(z.string())
-      .describe("8-20 lowercase single words or short phrases likely to appear in matching student profiles."),
+      .describe(
+        "8-20 lowercase single words or short phrases likely to appear in matching student profiles.",
+      ),
   });
   const out = await generateJson({
     schema: Terms,
@@ -216,5 +330,8 @@ export async function expandQuery(query: string): Promise<string[]> {
     parts: [{ text: `Query: ${query.slice(0, 200)}` }],
     maxTokens: 1024,
   });
-  return out.terms.map((t) => t.toLowerCase().trim()).filter(Boolean).slice(0, 24);
+  return out.terms
+    .map((t) => t.toLowerCase().trim())
+    .filter(Boolean)
+    .slice(0, 24);
 }

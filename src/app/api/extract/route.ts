@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getUserId } from "@/lib/auth";
-import { AiUnavailableError, extractProfile } from "@/lib/ai";
+import { AiBusyError, AiUnavailableError, extractProfile } from "@/lib/ai";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
       {
         error: err instanceof Error && err.message.startsWith("The AI") ? err.message : "AI extraction failed. Please try again.",
         // Provider error text (no secrets) to make failures diagnosable from the browser.
-        detail: err instanceof Error ? err.message.slice(0, 400) : String(err).slice(0, 400),
+        detail: err instanceof AiBusyError ? err.detail.slice(0, 600) : err instanceof Error ? err.message.slice(0, 400) : String(err).slice(0, 400),
       },
       { status: 502 },
     );
