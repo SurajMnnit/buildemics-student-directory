@@ -12,6 +12,16 @@ const url = [
   ...KEYS.flatMap(prefixed),
   ...prefixed("_URL"),
 ].find(isPg);
+
+/**
+ * Prisma Postgres also provides a pooled HTTP endpoint (prisma+postgres://…, usually
+ * PRISMA_DATABASE_URL or <PREFIX>_PRISMA_DATABASE_URL). Serverless functions should use it:
+ * direct TCP connections are capped and get refused when many instances run at once.
+ */
+const pooledUrl = Object.entries(process.env)
+  .filter(([k, v]) => /DATABASE_URL$/.test(k) && v && /^prisma(\+postgres)?:\/\//.test(v))
+  .sort(([a], [b]) => a.localeCompare(b))
+  .map(([, v]) => v as string)[0];
 if (url && !process.env.DIRECT_URL) process.env.DIRECT_URL = url;
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
@@ -34,6 +44,9 @@ function withPoolLimits(u: string) {
 }
 
 export const prisma =
-  globalForPrisma.prisma ?? new PrismaClient(url ? { datasourceUrl: withPoolLimits(url) } : undefined);
+  globalForPrisma.prisma ??
+  new PrismaClient(
+    pooledUrl ? { datasourceUrl: pooledUrl } : url ? { datasourceUrl: withPoolLimits(url) } : undefined,
+  );
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
