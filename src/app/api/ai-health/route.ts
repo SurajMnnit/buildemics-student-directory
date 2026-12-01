@@ -1,5 +1,6 @@
 import { getCurrentUser } from "@/lib/auth";
 import { aiEnabled, candidateModels, expandQuery } from "@/lib/ai";
+import { dbHost } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -14,8 +15,8 @@ export async function GET() {
   const t1 = Date.now();
   try {
     const terms = await expandQuery("climate research");
-    return Response.json({ enabled: true, models, listMs: t1 - t0, callMs: Date.now() - t1, terms });
+    return Response.json({ db: dbHost(), enabled: true, models, listMs: t1 - t0, callMs: Date.now() - t1, terms });
   } catch (e) {
-    return Response.json({ enabled: true, models, listMs: t1 - t0, callMs: Date.now() - t1, error: String(e instanceof Error && "detail" in e ? (e as { detail: string }).detail : e) });
+    return Response.json({ db: dbHost(), enabled: true, models, listMs: t1 - t0, callMs: Date.now() - t1, error: String(e instanceof Error && "detail" in e ? (e as { detail: string }).detail : e) });
   }
 }

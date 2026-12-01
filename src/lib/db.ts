@@ -63,3 +63,13 @@ export const prisma =
   );
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
+
+/** Which database host the app is using (for the admin health check; no credentials). */
+export function dbHost() {
+  const u = neonUrl ?? pooledUrl ?? url;
+  try {
+    return u ? new URL(u.replace(/^prisma\+postgres:/, "https:")).hostname : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
