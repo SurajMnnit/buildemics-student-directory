@@ -40,7 +40,7 @@ export async function candidateModels(): Promise<string[]> {
     );
   };
   found.sort((x, y) => score(y) - score(x));
-  const models = [...new Set([...PREFERRED, ...found])].slice(0, 5);
+  const models = [...new Set([...PREFERRED, ...found])].slice(0, 8);
   modelCache = { at: Date.now(), models };
   return models;
 }
@@ -66,24 +66,34 @@ export function aiEnabled() {
  * Calls Gemini with a JSON schema (structured output) and validates the reply with Zod.
  * Falls through to the next model if one is unavailable or rate-limited.
  */
+/** Models that recently returned 429 (free-tier quota) are skipped for a minute. */
+const cooling = new Map<string, number>();
+
 async function generateJson<T extends z.ZodType>(opts: {
   schema: T;
   system: string;
   parts: Part[];
   maxTokens: number;
-  thinking?: ThinkingLevel;
+  /** "speed" tries the lighter models first (search); "quality" the full ones (extraction). */
+  prefer: "speed" | "quality";
   /** Total time allowed across models/retries (serverless functions have hard limits). */
-  budgetMs?: number;
+  budgetMs: number;
 }) {
   const errors: string[] = [];
   const started = Date.now();
-  const budgetMs = opts.budgetMs ?? 50_000;
-  const models = await candidateModels();
-  for (const [i, model] of models.entries()) {
-    // One quick retry on the first model when it reports temporary overload.
-    for (let attempt = 0; attempt < (i === 0 ? 2 : 1); attempt++) {
-      const remaining = budgetMs - (Date.now() - started);
-      if (remaining < 3000) break;
+  const all = await candidateModels();
+  const ordered =
+    opts.prefer === "speed"
+      ? [...all.filter((m) => /lite/.test(m)), ...all.filter((m) => !/lite/.test(m))]
+      : all;
+  const models = ordered.filter((m) => (cooling.get(m) ?? 0) < Date.now());
+  if (!models.length) models.push(...ordered);
+
+  for (const model of models) {
+    let useThinking = /gemini-[3-9]/.test(model);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const remaining = opts.budgetMs - (Date.now() - started);
+      if (remaining < 2500) break;
       try {
         const res = await gemini().models.generateContent({
           model,
@@ -96,45 +106,38 @@ async function generateJson<T extends z.ZodType>(opts: {
             ),
             maxOutputTokens: opts.maxTokens,
             temperature: 0.2,
-            abortSignal: AbortSignal.timeout(Math.min(remaining, 35_000)),
-            // Gemini 3 models think by default; keep it light for speed. Older models don't take thinkingLevel.
-            ...(opts.thinking && /gemini-[3-9]/.test(model)
-              ? { thinkingConfig: { thinkingLevel: opts.thinking } }
-              : {}),
+            abortSignal: AbortSignal.timeout(Math.min(remaining, 30_000)),
+            // Keep thinking light for speed; models that reject it are retried without.
+            ...(useThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
           },
         });
         const text = res.text;
-        if (!text)
-          throw new Error(
-            "The AI returned an empty response. Please try again.",
-          );
+        if (!text) throw new Error("The AI returned an empty response. Please try again.");
         const parsed = opts.schema.safeParse(JSON.parse(text));
-        if (!parsed.success)
-          throw new Error(
-            "The AI returned an unexpected format. Please try again.",
-          );
+        if (!parsed.success) throw new Error("The AI returned an unexpected format. Please try again.");
         return parsed.data as z.infer<T>;
       } catch (err) {
-        // Try another model only for "model missing / overloaded / quota" errors.
-        if (
-          err instanceof ApiError &&
-          [404, 429, 500, 503].includes(err.status)
-        ) {
-          errors.push(`${model}: ${err.status} ${err.message.slice(0, 200)}`);
-          if (err.status === 503 && attempt === 0 && i === 0)
-            await new Promise((r) => setTimeout(r, 1500));
-          else break;
-          continue;
+        const took = Math.round((Date.now() - started) / 1000);
+        if (err instanceof ApiError) {
+          if (err.status === 400 && /thinking/i.test(err.message) && useThinking) {
+            useThinking = false;
+            continue; // same model, no thinking config
+          }
+          if (err.status === 429) cooling.set(model, Date.now() + 60_000);
+          if ([404, 429, 500, 503].includes(err.status)) {
+            errors.push(`${model}: ${err.status} after ${took}s`);
+            break; // next model
+          }
         }
         if (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")) {
-          errors.push(`${model}: timed out after ${Math.round((Date.now() - started) / 1000)}s`);
+          errors.push(`${model}: timed out after ${took}s`);
           break;
         }
         throw err;
       }
     }
   }
-  throw new AiBusyError(errors.join(" | "));
+  throw new AiBusyError(errors.join(" | ") || "no model available");
 }
 
 export class AiBusyError extends Error {
@@ -277,7 +280,7 @@ export async function extractProfile({ pdf, notes }: ExtractInput) {
     system: SYSTEM,
     parts,
     maxTokens: 8192,
-    thinking: ThinkingLevel.LOW,
+    prefer: "quality",
     budgetMs: 52_000,
   });
   return ProfileDraft.parse(cleanExtraction(out));
@@ -347,7 +350,7 @@ export async function expandQuery(query: string): Promise<string[]> {
       "You expand search queries for a directory of student profiles (skills, subjects, research, projects). Return synonyms, related fields, methods and tools a matching profile would mention. Drop filler words like 'students', 'who', 'did'.",
     parts: [{ text: `Query: ${query.slice(0, 200)}` }],
     maxTokens: 1024,
-    thinking: ThinkingLevel.MINIMAL,
+    prefer: "speed",
     budgetMs: 6500,
   });
   return out.terms
