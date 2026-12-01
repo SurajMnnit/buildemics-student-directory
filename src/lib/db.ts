@@ -16,6 +16,22 @@ if (url && !process.env.DIRECT_URL) process.env.DIRECT_URL = url;
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
-export const prisma = globalForPrisma.prisma ?? new PrismaClient(url ? { datasourceUrl: url } : undefined);
+/**
+ * Serverless: every function instance opens its own pool, and hosted Postgres plans cap
+ * total connections. Keep each instance's pool small unless the URL already says otherwise.
+ */
+function withPoolLimits(u: string) {
+  try {
+    const parsed = new URL(u);
+    if (!parsed.searchParams.has("connection_limit")) parsed.searchParams.set("connection_limit", "2");
+    if (!parsed.searchParams.has("pool_timeout")) parsed.searchParams.set("pool_timeout", "20");
+    return parsed.toString();
+  } catch {
+    return u;
+  }
+}
+
+export const prisma =
+  globalForPrisma.prisma ?? new PrismaClient(url ? { datasourceUrl: withPoolLimits(url) } : undefined);
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
