@@ -26,11 +26,20 @@ async function getExpansion(q: string): Promise<string[]> {
   const cached = await prisma.searchExpansion.findUnique({ where: { query: key } });
   if (cached) return cached.terms;
   try {
-    const terms = await Promise.race([
-      expandQuery(key),
-      new Promise<string[]>((_, rej) => setTimeout(() => rej(new Error("timeout")), 7000)),
-    ]);
-    await prisma.searchExpansion.upsert({ where: { query: key }, create: { query: key, terms }, update: { terms } });
+    // Attach a catch up front so a late failure after the timeout can never become an
+    // unhandled rejection (which crashes the serverless function).
+    const call = expandQuery(key).catch(() => [] as string[]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<string[]>((resolve) => {
+      timer = setTimeout(() => resolve([]), 7000);
+    });
+    const terms = await Promise.race([call, timeout]);
+    clearTimeout(timer);
+    if (terms.length) {
+      await prisma.searchExpansion
+        .upsert({ where: { query: key }, create: { query: key, terms }, update: { terms } })
+        .catch(() => undefined); // concurrent first searches can race on the unique key
+    }
     return terms;
   } catch {
     return []; // fall back to keyword search
@@ -43,7 +52,7 @@ export async function searchDirectory(filters: DirectoryFilters, opts: { semanti
   const rows = await prisma.profile.findMany({ where: publicWhere });
   const q = (filters.q ?? "").trim();
   const qTokens = tokens(q);
-  const expansion = q && opts.semantic !== false ? await getExpansion(q) : [];
+  const expansion = q && opts.semantic !== false ? await getExpansion(q).catch(() => []) : [];
 
   const results: Row[] = [];
   for (const raw of rows) {
