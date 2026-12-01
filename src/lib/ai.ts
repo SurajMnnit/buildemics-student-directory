@@ -82,10 +82,12 @@ async function generateJson<T extends z.ZodType>(opts: {
   const errors: string[] = [];
   const started = Date.now();
   const all = await candidateModels();
+  const lite = all.filter((m) => /lite/.test(m));
+  const full = all.filter((m) => !/lite/.test(m));
+  // Free-tier full models are often congested, so "quality" tries the newest full model,
+  // then the fast lite models, then the remaining full ones.
   const ordered =
-    opts.prefer === "speed"
-      ? [...all.filter((m) => /lite/.test(m)), ...all.filter((m) => !/lite/.test(m))]
-      : all;
+    opts.prefer === "speed" ? [...lite, ...full] : [...full.slice(0, 1), ...lite, ...full.slice(1)];
   const models = ordered.filter((m) => (cooling.get(m) ?? 0) < Date.now());
   if (!models.length) models.push(...ordered);
 
@@ -106,7 +108,7 @@ async function generateJson<T extends z.ZodType>(opts: {
             ),
             maxOutputTokens: opts.maxTokens,
             temperature: 0.2,
-            abortSignal: AbortSignal.timeout(Math.min(remaining, 30_000)),
+            abortSignal: AbortSignal.timeout(Math.min(remaining, opts.prefer === "speed" ? 5_000 : 20_000)),
             // Keep thinking light for speed; models that reject it are retried without.
             ...(useThinking ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
           },
