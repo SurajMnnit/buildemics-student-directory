@@ -53,12 +53,12 @@ npm run db:seed         # 10 sample students + demo account
 npm run dev
 ```
 
-## Deploy (Vercel + Neon)
+## Deploy (Vercel)
 
-1. Create a Neon Postgres database (Vercel → Storage → Neon works).
-2. Import the repo in Vercel and set `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET`, `GEMINI_API_KEY`, `NEXT_PUBLIC_SITE_URL`.
+1. Import the repo in Vercel and add a Postgres database: **Prisma Postgres** (Optional Integrations / Storage) or **Neon** both work. The app picks up `DATABASE_URL`, `POSTGRES_PRISMA_URL` or `POSTGRES_URL`, whichever the integration sets; `DIRECT_URL` is optional.
+2. Set `AUTH_SECRET`, `GEMINI_API_KEY` (free from aistudio.google.com) and `NEXT_PUBLIC_SITE_URL`.
 3. Deploy. The build runs `prisma migrate deploy`.
-4. Seed once: `DATABASE_URL=... DIRECT_URL=... npm run db:seed`.
+4. Seed once: `DATABASE_URL=... npm run db:seed`.
 
 ## Project layout
 

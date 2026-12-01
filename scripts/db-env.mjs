@@ -1,0 +1,18 @@
+// Resolves database env vars from whichever provider is connected
+// (Prisma Postgres on Vercel, Neon, Supabase, plain Postgres) and runs the given command.
+// Usage: node scripts/db-env.mjs prisma migrate deploy
+import { spawnSync } from "node:child_process";
+
+const env = { ...process.env };
+const pick = (...keys) => keys.map((k) => env[k]).find((v) => v && /^postgres(ql)?:\/\//.test(v));
+
+env.DATABASE_URL = pick("DATABASE_URL", "POSTGRES_PRISMA_URL", "POSTGRES_URL") ?? env.DATABASE_URL;
+env.DIRECT_URL = pick("DIRECT_URL", "DATABASE_URL_UNPOOLED", "POSTGRES_URL_NON_POOLING", "DATABASE_URL", "POSTGRES_URL") ?? env.DATABASE_URL;
+
+if (!env.DATABASE_URL) {
+  console.error("No Postgres URL found. Set DATABASE_URL (or connect Prisma Postgres / Neon in Vercel).");
+  process.exit(1);
+}
+const [cmd, ...args] = process.argv.slice(2);
+const r = spawnSync(cmd, args, { stdio: "inherit", env, shell: process.platform === "win32" });
+process.exit(r.status ?? 1);
