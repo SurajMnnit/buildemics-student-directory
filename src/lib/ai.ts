@@ -5,7 +5,7 @@ import { getDocumentProxy, extractLinks, extractText } from "unpdf";
 import { ProfileDraft } from "./profile";
 
 /** Free-tier friendly Gemini models, tried in order. Override with GEMINI_MODEL. */
-const MODELS = [process.env.GEMINI_MODEL, "gemini-3.8-flash", "gemini-flash-latest", "gemini-2.5-flash"].filter(
+const MODELS = [process.env.GEMINI_MODEL, "gemini-3.8-flash", "gemini-flash-latest"].filter(
   (m, i, a): m is string => Boolean(m) && a.indexOf(m) === i,
 );
 
@@ -31,7 +31,7 @@ export function aiEnabled() {
  * Falls through to the next model if one is unavailable or rate-limited.
  */
 async function generateJson<T extends z.ZodType>(opts: { schema: T; system: string; parts: Part[]; maxTokens: number }) {
-  let lastErr: unknown;
+  const errors: string[] = [];
   for (const model of MODELS) {
     try {
       const res = await gemini().models.generateContent({
@@ -51,13 +51,15 @@ async function generateJson<T extends z.ZodType>(opts: { schema: T; system: stri
       if (!parsed.success) throw new Error("The AI returned an unexpected format. Please try again.");
       return parsed.data as z.infer<T>;
     } catch (err) {
-      lastErr = err;
       // Try another model only for "model missing / overloaded / quota" errors.
-      if (err instanceof ApiError && [404, 429, 500, 503].includes(err.status)) continue;
+      if (err instanceof ApiError && [404, 429, 500, 503].includes(err.status)) {
+        errors.push(`${model}: ${err.status} ${err.message.slice(0, 300)}`);
+        continue;
+      }
       throw err;
     }
   }
-  throw lastErr;
+  throw new Error(errors.join(" | "));
 }
 
 /**
