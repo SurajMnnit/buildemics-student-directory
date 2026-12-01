@@ -1,8 +1,8 @@
 # Buildemics Student Directory
 
-A public, searchable directory of Buildemics students. Students log in, opt in with a consent toggle, upload a resume PDF and/or describe their projects, and Claude turns that into a structured, editable profile card. Published cards appear in a directory that anyone (and any AI search engine) can browse.
+A public, searchable directory of Buildemics students. Students log in, opt in with a consent toggle, upload a resume PDF and/or describe their projects, and Gemini turns that into a structured, editable profile card. Published cards appear in a directory that anyone (and any AI search engine) can browse.
 
-**Stack:** Next.js 15 (App Router, server-rendered) · Prisma · Postgres · Anthropic Claude API · Tailwind CSS v4 · Vercel
+**Stack:** Next.js 15 (App Router, server-rendered) · Prisma · Postgres · Google Gemini API (free tier) · Tailwind CSS v4 · Vercel
 
 **Test login:** `demo@buildemics.test` / `demo1234` (also an admin, so you can try the researcher flag at `/admin`).
 
@@ -11,7 +11,7 @@ A public, searchable directory of Buildemics students. Students log in, opt in w
 1. **Sign up / log in** (`/signup`, `/login`). Email + password, bcrypt-hashed, session in an HTTP-only signed JWT cookie.
 2. **Consent** (`/me`). "Show my profile in the Buildemics public directory" is **off by default**. Turning it off later unpublishes and hides the profile immediately (page returns 404, it drops out of sitemap, llms.txt and the JSON API).
 3. **Upload.** Resume PDF (checked by magic bytes, 8 MB max) and/or free-text project notes and links.
-4. **AI builds the card.** The PDF goes to Claude as a native document block, so layout, columns and icons are understood visually. Hyperlinks embedded in the PDF are extracted separately (unpdf) and passed as hints, since they're invisible in the rendered text. Output is constrained by a JSON schema (structured outputs), then validated and clamped with Zod. The prompt forbids inventing facts and strips phone numbers. The PDF is never stored.
+4. **AI builds the card.** The PDF goes to Gemini as native PDF input, so layout, columns and icons are understood visually. Hyperlinks embedded in the PDF are extracted separately (unpdf) and passed as hints, since they're invisible in the rendered text. Output is constrained by a JSON schema (structured outputs), then validated and clamped with Zod. The prompt forbids inventing facts and strips phone numbers. The PDF is never stored.
 5. **Review and edit.** Every field is editable; the AI only fills fields, it never overwrites what the student typed with blanks. Live card preview.
 6. **Publish.** Requires consent plus a name and headline. The slug follows the name until first publish, then stays stable so shared links keep working.
 7. **Browse** (`/`). Search and filter by subject, skill and grade, without logging in.
@@ -31,7 +31,7 @@ Admins mark a profile as **Buildemics Researcher** (with the programme name) at 
 
 ## Search
 
-Keyword ranking over name, skills, subjects, headline, research and projects. On top of that, **smart search** asks Claude to expand a natural-language query ("students who did climate research") into related terms (urban heat, satellite, environmental science…), cached in Postgres so each query is only expanded once. Falls back to keyword search if the AI is slow or unavailable. Cards show which terms matched.
+Keyword ranking over name, skills, subjects, headline, research and projects. On top of that, **smart search** asks Gemini to expand a natural-language query ("students who did climate research") into related terms (urban heat, satellite, environmental science…), cached in Postgres so each query is only expanded once. Falls back to keyword search if the AI is slow or unavailable. Cards show which terms matched.
 
 ## LLM indexing
 
@@ -56,7 +56,7 @@ npm run dev
 ## Deploy (Vercel + Neon)
 
 1. Create a Neon Postgres database (Vercel → Storage → Neon works).
-2. Import the repo in Vercel and set `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET`, `ANTHROPIC_API_KEY`, `NEXT_PUBLIC_SITE_URL`.
+2. Import the repo in Vercel and set `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET`, `GEMINI_API_KEY`, `NEXT_PUBLIC_SITE_URL`.
 3. Deploy. The build runs `prisma migrate deploy`.
 4. Seed once: `DATABASE_URL=... DIRECT_URL=... npm run db:seed`.
 
@@ -65,7 +65,7 @@ npm run dev
 ```
 prisma/schema.prisma        User, Profile, SearchExpansion
 prisma/seed.ts              sample data
-src/lib/ai.ts               Claude extraction + query expansion
+src/lib/ai.ts               Gemini extraction + query expansion
 src/lib/profile.ts          schemas, privacy projection, search text
 src/lib/search.ts           ranking, facets
 src/lib/public-data.ts      JSON-LD + Markdown renderers
