@@ -21,7 +21,7 @@ export function ShareButton({ url, title }: { url: string; title: string }) {
 
   return (
     <div className="relative">
-      <button className="btn-primary" onClick={share} aria-expanded={open}>
+      <button className="btn bg-white/95 text-spark shadow-sm hover:bg-white" onClick={share} aria-expanded={open}>
         <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
           <path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7M16 6l-4-4-4 4M12 2v13" strokeLinecap="round" strokeLinejoin="round" />
         </svg>

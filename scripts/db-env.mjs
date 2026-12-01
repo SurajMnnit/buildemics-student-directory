@@ -2,6 +2,10 @@
 // (Prisma Postgres on Vercel, Neon, Supabase, plain Postgres) and runs the given command.
 // Usage: node scripts/db-env.mjs prisma migrate deploy
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+
+// Local dev: load .env (Vercel injects env vars directly).
+if (existsSync(".env") && process.loadEnvFile) process.loadEnvFile(".env");
 
 const env = { ...process.env };
 const isPg = (v) => Boolean(v && /^postgres(ql)?:\/\//.test(v));

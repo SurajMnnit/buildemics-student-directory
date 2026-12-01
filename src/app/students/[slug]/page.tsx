@@ -45,15 +45,14 @@ export default async function StudentPage({ params }: Props) {
         <Link href="/" className="hover:text-spark">Directory</Link> <span aria-hidden>/</span> <span>{p.name}</span>
       </nav>
 
-      <header className={`card mt-4 overflow-hidden ${p.isResearcher ? "ring-spark/25" : ""}`}>
-        <div className="gradient-brand h-20 sm:h-28" />
-        <div className="px-5 pb-6 sm:px-8">
-          <div className="-mt-10 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div className="rounded-2xl ring-4 ring-white w-fit"><Avatar name={p.name} size="lg" /></div>
-            <div className="flex gap-2">
-              <ShareButton url={url} title={`${p.name} · Buildemics Student Directory`} />
-            </div>
+      <header className={`card mt-4 ${p.isResearcher ? "ring-spark/25" : ""}`}>
+        <div className="gradient-brand relative h-20 rounded-t-2xl sm:h-28">
+          <div className="absolute right-4 top-4 sm:right-6 sm:top-5">
+            <ShareButton url={url} title={`${p.name} · Buildemics Student Directory`} />
           </div>
+        </div>
+        <div className="px-5 pb-6 sm:px-8">
+          <div className="relative z-10 -mt-10 w-fit rounded-2xl ring-4 ring-white"><Avatar name={p.name} size="lg" /></div>
           <h1 className="mt-4 text-2xl font-bold tracking-tight sm:text-3xl" itemProp="name">{p.name}</h1>
           {p.headline && <p className="mt-1 text-ink/75 sm:text-lg" itemProp="description">{p.headline}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-ink/60">
