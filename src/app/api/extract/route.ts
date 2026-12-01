@@ -52,7 +52,11 @@ export async function POST(req: Request) {
     if (err instanceof AiUnavailableError) return NextResponse.json({ error: err.message }, { status: 503 });
     console.error("extract failed", err);
     return NextResponse.json(
-      { error: err instanceof Error && err.message.startsWith("The AI") ? err.message : "AI extraction failed. Please try again." },
+      {
+        error: err instanceof Error && err.message.startsWith("The AI") ? err.message : "AI extraction failed. Please try again.",
+        // Provider error text (no secrets) to make failures diagnosable from the browser.
+        detail: err instanceof Error ? err.message.slice(0, 400) : String(err).slice(0, 400),
+      },
       { status: 502 },
     );
   }
