@@ -4,7 +4,11 @@
 import { spawnSync } from "node:child_process";
 
 const env = { ...process.env };
-const pick = (...keys) => keys.map((k) => env[k]).find((v) => v && /^postgres(ql)?:\/\//.test(v));
+const isPg = (v) => Boolean(v && /^postgres(ql)?:\/\//.test(v));
+// Also accept integrations connected with a custom prefix, e.g. STORAGE_DATABASE_URL, STORAGE_POSTGRES_URL.
+const prefixed = (suffix) => Object.keys(env).filter((k) => k.endsWith(suffix) && k !== suffix).sort().map((k) => env[k]);
+const pick = (...keys) =>
+  [...keys.map((k) => env[k]), ...keys.flatMap((k) => prefixed(k)), ...prefixed("_URL")].find(isPg);
 
 env.DATABASE_URL = pick("DATABASE_URL", "POSTGRES_PRISMA_URL", "POSTGRES_URL") ?? env.DATABASE_URL;
 env.DIRECT_URL = pick("DIRECT_URL", "DATABASE_URL_UNPOOLED", "POSTGRES_URL_NON_POOLING", "DATABASE_URL", "POSTGRES_URL") ?? env.DATABASE_URL;
