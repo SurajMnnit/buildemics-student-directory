@@ -1,5 +1,5 @@
 import "server-only";
-import { GoogleGenAI, ApiError, type Part } from "@google/genai";
+import { GoogleGenAI, ApiError, ThinkingLevel, type Part } from "@google/genai";
 import { z } from "zod";
 import { getDocumentProxy, extractLinks, extractText } from "unpdf";
 import { ProfileDraft } from "./profile";
@@ -71,6 +71,7 @@ async function generateJson<T extends z.ZodType>(opts: {
   system: string;
   parts: Part[];
   maxTokens: number;
+  thinking?: ThinkingLevel;
 }) {
   const errors: string[] = [];
   const models = await candidateModels();
@@ -89,6 +90,10 @@ async function generateJson<T extends z.ZodType>(opts: {
             ),
             maxOutputTokens: opts.maxTokens,
             temperature: 0.2,
+            // Gemini 3 models think by default; keep it light for speed. Older models don't take thinkingLevel.
+            ...(opts.thinking && /gemini-[3-9]/.test(model)
+              ? { thinkingConfig: { thinkingLevel: opts.thinking } }
+              : {}),
           },
         });
         const text = res.text;
@@ -329,6 +334,7 @@ export async function expandQuery(query: string): Promise<string[]> {
       "You expand search queries for a directory of student profiles (skills, subjects, research, projects). Return synonyms, related fields, methods and tools a matching profile would mention. Drop filler words like 'students', 'who', 'did'.",
     parts: [{ text: `Query: ${query.slice(0, 200)}` }],
     maxTokens: 1024,
+    thinking: ThinkingLevel.MINIMAL,
   });
   return out.terms
     .map((t) => t.toLowerCase().trim())

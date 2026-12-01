@@ -28,7 +28,7 @@ async function getExpansion(q: string): Promise<string[]> {
   try {
     const terms = await Promise.race([
       expandQuery(key),
-      new Promise<string[]>((_, rej) => setTimeout(() => rej(new Error("timeout")), 12000)),
+      new Promise<string[]>((_, rej) => setTimeout(() => rej(new Error("timeout")), 7000)),
     ]);
     await prisma.searchExpansion.upsert({ where: { query: key }, create: { query: key, terms }, update: { terms } });
     return terms;
