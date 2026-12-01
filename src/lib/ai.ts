@@ -14,12 +14,12 @@ const PREFERRED = [process.env.GEMINI_MODEL, "gemini-3.8-flash"].filter(
  * and fall back to them when the preferred one is busy (503) or over quota (429).
  */
 let modelCache: { at: number; models: string[] } | null = null;
-async function candidateModels(): Promise<string[]> {
+export async function candidateModels(): Promise<string[]> {
   if (modelCache && Date.now() - modelCache.at < 3600_000)
     return modelCache.models;
   const found: string[] = [];
   try {
-    const pager = await gemini().models.list({ config: { pageSize: 100 } });
+    const pager = await gemini().models.list({ config: { pageSize: 100, abortSignal: AbortSignal.timeout(4000) } });
     for await (const m of pager) {
       const name = (m.name ?? "").replace(/^models\//, "");
       if (
@@ -72,12 +72,18 @@ async function generateJson<T extends z.ZodType>(opts: {
   parts: Part[];
   maxTokens: number;
   thinking?: ThinkingLevel;
+  /** Total time allowed across models/retries (serverless functions have hard limits). */
+  budgetMs?: number;
 }) {
   const errors: string[] = [];
+  const started = Date.now();
+  const budgetMs = opts.budgetMs ?? 50_000;
   const models = await candidateModels();
   for (const [i, model] of models.entries()) {
     // One quick retry on the first model when it reports temporary overload.
     for (let attempt = 0; attempt < (i === 0 ? 2 : 1); attempt++) {
+      const remaining = budgetMs - (Date.now() - started);
+      if (remaining < 3000) break;
       try {
         const res = await gemini().models.generateContent({
           model,
@@ -90,6 +96,7 @@ async function generateJson<T extends z.ZodType>(opts: {
             ),
             maxOutputTokens: opts.maxTokens,
             temperature: 0.2,
+            abortSignal: AbortSignal.timeout(Math.min(remaining, 35_000)),
             // Gemini 3 models think by default; keep it light for speed. Older models don't take thinkingLevel.
             ...(opts.thinking && /gemini-[3-9]/.test(model)
               ? { thinkingConfig: { thinkingLevel: opts.thinking } }
@@ -118,6 +125,10 @@ async function generateJson<T extends z.ZodType>(opts: {
             await new Promise((r) => setTimeout(r, 1500));
           else break;
           continue;
+        }
+        if (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")) {
+          errors.push(`${model}: timed out after ${Math.round((Date.now() - started) / 1000)}s`);
+          break;
         }
         throw err;
       }
@@ -267,6 +278,7 @@ export async function extractProfile({ pdf, notes }: ExtractInput) {
     parts,
     maxTokens: 8192,
     thinking: ThinkingLevel.LOW,
+    budgetMs: 52_000,
   });
   return ProfileDraft.parse(cleanExtraction(out));
 }
@@ -336,6 +348,7 @@ export async function expandQuery(query: string): Promise<string[]> {
     parts: [{ text: `Query: ${query.slice(0, 200)}` }],
     maxTokens: 1024,
     thinking: ThinkingLevel.MINIMAL,
+    budgetMs: 6500,
   });
   return out.terms
     .map((t) => t.toLowerCase().trim())

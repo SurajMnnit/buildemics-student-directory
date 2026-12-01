@@ -4,7 +4,7 @@ import { getUserId } from "@/lib/auth";
 import { AiBusyError, AiUnavailableError, extractProfile } from "@/lib/ai";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
+export const maxDuration = 60; // Gemini calls are capped at ~52s inside extractProfile
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const DAILY_LIMIT = 15;
