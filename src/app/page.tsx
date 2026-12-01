@@ -25,7 +25,14 @@ export default async function DirectoryPage({ searchParams }: { searchParams: Pr
     subject: sp.subject,
     grade: sp.grade,
   };
-  const [{ results, expansion, total }, facets] = await Promise.all([searchDirectory(filters), getFacets()]);
+  let data: [Awaited<ReturnType<typeof searchDirectory>>, Awaited<ReturnType<typeof getFacets>>];
+  try {
+    data = await Promise.all([searchDirectory(filters), getFacets()]);
+  } catch (e) {
+    // TEMP diagnostics
+    return <pre data-diag>{String(e instanceof Error ? `${e.name}: ${e.message}` : e).slice(0, 1500)}</pre>;
+  }
+  const [{ results, expansion, total }, facets] = data;
   const active = Boolean(filters.q || filters.skill || filters.subject || filters.grade);
   const researchers = results.filter((r) => r.profile.isResearcher).length;
 
